@@ -24,7 +24,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final phoneController = TextEditingController();
   final confirmController = TextEditingController();
 
-  bool isLogin = true;
+  bool isLogin = false; // New users see Create Account first.
   bool rememberMe = true;
   bool hidePassword = true;
   bool hideConfirmPassword = true;
