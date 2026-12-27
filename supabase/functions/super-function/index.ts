@@ -366,6 +366,99 @@ async function firebaseUser(req: Request) {
   return await auth.verifyIdToken(match[1], true);
 }
 
+async function requireAdmin(req: Request) {
+  const caller = await firebaseUser(req);
+  const adminDocument = await getDocument("admins", caller.uid);
+  if (
+    !adminDocument ||
+    adminDocument.fields.active !== true ||
+    adminDocument.fields.role !== "admin"
+  ) {
+    throw new Error("ADMIN_ACCESS_DENIED");
+  }
+  return caller;
+}
+
+async function deletePlayer(req: Request) {
+  const admin = await requireAdmin(req);
+  const body = await req.json();
+  const targetUid = String(body.targetUid ?? "").trim();
+
+  if (!targetUid || targetUid.length > 128 || /[\\/]/.test(targetUid)) {
+    return response({ success: false, code: "INVALID_PLAYER_ID", error: "Invalid player ID." }, 400);
+  }
+  if (targetUid === admin.uid) {
+    return response({ success: false, code: "CANNOT_DELETE_SELF", error: "You cannot delete your own admin account." }, 400);
+  }
+
+  const targetAdmin = await getDocument("admins", targetUid);
+  if (targetAdmin && targetAdmin.fields.active === true &&
+      targetAdmin.fields.role === "admin") {
+    return response({ success: false, code: "CANNOT_DELETE_ADMIN", error: "An active admin account cannot be deleted from Player Search." }, 403);
+  }
+
+  const auditId = `PLAYER_DELETE_${Date.now()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+  await writeDocument("admin_audit_logs", auditId, {
+    action: "DELETE_PLAYER_ACCOUNT",
+    adminUid: admin.uid,
+    targetUid,
+    createdAt: new Date(),
+    retainedCollections: [
+      "wallet_transactions",
+      "payq_orders",
+      "withdrawal_requests",
+      "tournament_registrations",
+    ],
+  }, true);
+
+  let authAlreadyDeleted = false;
+  try {
+    await auth.getUser(targetUid);
+    await auth.deleteUser(targetUid);
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? "";
+    if (code === "auth/user-not-found") {
+      authAlreadyDeleted = true;
+    } else {
+      console.error("Firebase Auth player deletion failed:", error);
+      return response({
+        success: false,
+        code: "AUTH_DELETE_FAILED",
+        error: "Could not delete the player's Firebase Authentication account. The profile was not deleted.",
+      }, 502);
+    }
+  }
+
+  try {
+    await firestoreRequest(":commit", {
+      method: "POST",
+      body: JSON.stringify({
+        writes: [{ delete: documentName("users", targetUid) }],
+      }),
+    });
+  } catch (error) {
+    console.error("Player profile deletion failed after Auth deletion:", error);
+    return response({
+      success: false,
+      code: "PROFILE_DELETE_FAILED",
+      authDeleted: true,
+      error: "The login account was deleted, but the player profile could not be deleted. Retry this action to finish cleanup.",
+    }, 502);
+  }
+
+  return response({
+    success: true,
+    authAlreadyDeleted,
+    profileDeleted: true,
+    retainedRecords: [
+      "wallet_transactions",
+      "payq_orders",
+      "withdrawal_requests",
+      "tournament_registrations",
+    ],
+  });
+}
+
 async function payqStatus(orderId: string) {
   const form = new URLSearchParams({
     user_token: PAYQ_TOKEN,
@@ -1054,6 +1147,7 @@ Deno.serve(async (req) => {
     if (action === "create-order") return await createOrder(req);
     if (action === "join-tournament") return await joinTournament(req);
     if (action === "check-order") return await checkOrder(req);
+    if (action === "delete-player") return await deletePlayer(req);
     if (action === "webhook") return await handleWebhook(req);
 
     return response({ error: "Unknown action." }, 404);
