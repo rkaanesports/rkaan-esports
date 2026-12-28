@@ -1,3 +1,6 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 class NotificationsScreen extends StatefulWidget {
@@ -15,77 +18,145 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   String selectedFilter = 'All';
 
-  final List<Map<String, dynamic>> notifications = [
-    {
-      'title': 'Welcome to RKAAN ESPORTS',
-      'message':
-          'Your esports journey starts here. Explore tournaments and compete.',
-      'time': 'Just now',
-      'icon': Icons.shield,
-      'type': 'General',
-      'read': false,
-    },
-    {
-      'title': 'New Tournament Available',
-      'message':
-          'A new BGMI Solo tournament is available in the tournament section.',
-      'time': '2 hours ago',
-      'icon': Icons.emoji_events,
-      'type': 'Tournament',
-      'read': false,
-    },
-    {
-      'title': 'Match Reminder',
-      'message':
-          'Remember to check your upcoming match details before match time.',
-      'time': 'Yesterday',
-      'icon': Icons.sports_esports,
-      'type': 'Match',
-      'read': false,
-    },
-    {
-      'title': 'Profile Update',
-      'message':
-          'Complete your player profile to prepare for future tournaments.',
-      'time': '2 days ago',
-      'icon': Icons.person,
-      'type': 'General',
-      'read': true,
-    },
-  ];
+  final FirebaseFirestore firestore = FirebaseFirestore.instance;
 
-  List<Map<String, dynamic>> get filteredNotifications {
-    if (selectedFilter == 'Unread') {
-      return notifications.where((n) => n['read'] == false).toList();
+  String get userId => FirebaseAuth.instance.currentUser?.uid ?? '';
+
+  CollectionReference<Map<String, dynamic>> get notificationRef =>
+      firestore
+          .collection('users')
+          .doc(userId)
+          .collection('notifications');
+
+  IconData notificationIcon(String type) {
+    switch (type.toLowerCase()) {
+      case 'tournament':
+        return Icons.emoji_events;
+      case 'match':
+        return Icons.sports_esports;
+      case 'wallet':
+        return Icons.account_balance_wallet;
+      case 'credit':
+        return Icons.add_circle;
+      case 'debit':
+        return Icons.remove_circle;
+      case 'withdrawal':
+        return Icons.account_balance;
+      case 'room':
+        return Icons.meeting_room;
+      case 'announcement':
+        return Icons.campaign;
+      case 'admin':
+        return Icons.admin_panel_settings;
+      default:
+        return Icons.notifications;
     }
-    return notifications;
   }
 
-  int get unreadCount =>
-      notifications.where((n) => n['read'] == false).length;
+  String formatTime(dynamic value) {
+    if (value is Timestamp) {
+      final date = value.toDate().toLocal();
+      final difference = DateTime.now().difference(date);
 
-  void markAllRead() {
-    setState(() {
-      for (final notification in notifications) {
-        notification['read'] = true;
+      if (difference.inSeconds < 60) return 'Just now';
+      if (difference.inMinutes < 60) {
+        return '${difference.inMinutes} minutes ago';
       }
-    });
+      if (difference.inHours < 24) {
+        return '${difference.inHours} hours ago';
+      }
+      if (difference.inDays == 1) return 'Yesterday';
+      if (difference.inDays < 7) {
+        return '${difference.inDays} days ago';
+      }
+
+      return '${date.day.toString().padLeft(2, '0')}/'
+          '${date.month.toString().padLeft(2, '0')}/'
+          '${date.year}';
+    }
+
+    return 'Recently';
   }
 
-  void markRead(int index) {
-    setState(() {
-      filteredNotifications[index]['read'] = true;
-    });
+  Future<void> markRead(
+    QueryDocumentSnapshot<Map<String, dynamic>> notification,
+  ) async {
+    if (notification.data()['read'] == true) return;
+
+    try {
+      await notification.reference.update({
+        'read': true,
+        'readAt': FieldValue.serverTimestamp(),
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update notification: $error'),
+          backgroundColor: red,
+        ),
+      );
+    }
   }
 
-  void clearNotifications() {
-    setState(() {
-      notifications.clear();
-    });
+  Future<void> markAllRead(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> notifications,
+  ) async {
+    final unread = notifications
+        .where((notification) =>
+            notification.data()['read'] != true)
+        .toList();
+
+    if (unread.isEmpty) return;
+
+    try {
+      // Firestore batches support a maximum of 500 writes.
+      for (var start = 0; start < unread.length; start += 450) {
+        final batch = firestore.batch();
+        final end = (start + 450).clamp(0, unread.length);
+
+        for (final notification in unread.sublist(start, end)) {
+          batch.update(notification.reference, {
+            'read': true,
+            'readAt': FieldValue.serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('All notifications marked as read.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not mark all as read: $error'),
+          backgroundColor: red,
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (userId.isEmpty) {
+      return const Scaffold(
+        backgroundColor: background,
+        body: Center(
+          child: Text(
+            'Please sign in to view notifications.',
+            style: TextStyle(color: Colors.white70),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
@@ -109,9 +180,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             color: card,
             onSelected: (value) {
               if (value == 'read') {
-                markAllRead();
-              } else if (value == 'clear') {
-                clearNotifications();
+                // The live list below handles the operation.
+                // The action is performed through the stream builder.
+                _markAllFromLatest();
               }
             },
             itemBuilder: (context) => const [
@@ -122,41 +193,100 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   style: TextStyle(color: Colors.white),
                 ),
               ),
-              PopupMenuItem(
-                value: 'clear',
-                child: Text(
-                  'Clear notifications',
-                  style: TextStyle(color: Colors.white),
-                ),
-              ),
             ],
           ),
         ],
       ),
-      body: Column(
-        children: [
-          _summary(),
-          _filters(),
-          Expanded(
-            child: filteredNotifications.isEmpty
-                ? _emptyState()
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: filteredNotifications.length,
-                    itemBuilder: (context, index) {
-                      return _notificationCard(
-                        filteredNotifications[index],
-                        index,
-                      );
-                    },
-                  ),
-          ),
-        ],
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: notificationRef.snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Could not load notifications. Please check your connection and Firestore rules.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+            );
+          }
+
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(color: red),
+            );
+          }
+
+          final notifications = [
+            ...?snapshot.data?.docs,
+          ];
+
+          notifications.sort((a, b) {
+            final aTime = a.data()['createdAt'];
+            final bTime = b.data()['createdAt'];
+
+            final aDate = aTime is Timestamp
+                ? aTime.millisecondsSinceEpoch
+                : 0;
+            final bDate = bTime is Timestamp
+                ? bTime.millisecondsSinceEpoch
+                : 0;
+
+            return bDate.compareTo(aDate);
+          });
+
+          final unreadCount = notifications
+              .where((n) => n.data()['read'] != true)
+              .length;
+
+          final filtered = selectedFilter == 'Unread'
+              ? notifications
+                  .where((n) => n.data()['read'] != true)
+                  .toList()
+              : notifications;
+
+          return Column(
+            children: [
+              _summary(unreadCount),
+              _filters(),
+              Expanded(
+                child: filtered.isEmpty
+                    ? _emptyState()
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: filtered.length,
+                        itemBuilder: (context, index) {
+                          final notification = filtered[index];
+                          return _notificationCard(notification);
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _summary() {
+  // Loads the current unread notifications before marking them read.
+  Future<void> _markAllFromLatest() async {
+    try {
+      final result = await notificationRef.get();
+      await markAllRead(result.docs);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not load notifications: $error'),
+          backgroundColor: red,
+        ),
+      );
+    }
+  }
+
+  Widget _summary(int unreadCount) {
     return Container(
       margin: const EdgeInsets.all(16),
       padding: const EdgeInsets.all(18),
@@ -263,13 +393,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _notificationCard(
-    Map<String, dynamic> notification,
-    int index,
+    QueryDocumentSnapshot<Map<String, dynamic>> notification,
   ) {
-    final bool isRead = notification['read'] as bool;
+    final data = notification.data();
+    final isRead = data['read'] == true;
+
+    final title = data['title']?.toString() ?? 'Notification';
+    final message = data['message']?.toString() ?? '';
+    final type = data['type']?.toString() ?? 'General';
+    final time = formatTime(data['createdAt']);
 
     return GestureDetector(
-      onTap: () => markRead(index),
+      onTap: () => markRead(notification),
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(15),
@@ -293,7 +428,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
-                notification['icon'] as IconData,
+                notificationIcon(type),
                 color: red,
                 size: 24,
               ),
@@ -307,7 +442,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          notification['title'] as String,
+                          title,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 13,
@@ -328,7 +463,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ),
                   const SizedBox(height: 7),
                   Text(
-                    notification['message'] as String,
+                    message,
                     style: const TextStyle(
                       color: Colors.white60,
                       fontSize: 11,
@@ -339,7 +474,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   Row(
                     children: [
                       Text(
-                        notification['time'] as String,
+                        time,
                         style: const TextStyle(
                           color: Colors.white38,
                           fontSize: 10,
@@ -347,7 +482,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       ),
                       const Spacer(),
                       Text(
-                        notification['type'] as String,
+                        type.toUpperCase(),
                         style: const TextStyle(
                           color: red,
                           fontSize: 10,
@@ -370,7 +505,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
+          const Icon(
             Icons.notifications_off_outlined,
             color: Colors.white24,
             size: 65,
