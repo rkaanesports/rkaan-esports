@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -77,13 +78,17 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (!opened && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open WhatsApp. Please try again.')),
+          const SnackBar(
+            content: Text('Could not open WhatsApp. Please try again.'),
+          ),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open WhatsApp. Please try again.')),
+          const SnackBar(
+            content: Text('Could not open WhatsApp. Please try again.'),
+          ),
         );
       }
     }
@@ -91,6 +96,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
@@ -116,18 +123,72 @@ class _HomeScreenState extends State<HomeScreen> {
             IconButton(
               tooltip: 'Wallet',
               onPressed: () => openTab(3),
-              icon: const Icon(Icons.account_balance_wallet_outlined,
-                  color: Colors.white),
+              icon: const Icon(
+                Icons.account_balance_wallet_outlined,
+                color: Colors.white,
+              ),
             ),
           IconButton(
             tooltip: 'WhatsApp Support',
             onPressed: openWhatsAppSupport,
             icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
           ),
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: openNotifications,
-            icon: const Icon(Icons.notifications_none, color: Colors.white),
+
+          // Live unread notification badge.
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: user == null
+                ? null
+                : FirebaseFirestore.instance
+                    .collection('users')
+                    .doc(user.uid)
+                    .collection('notifications')
+                    .where('read', isEqualTo: false)
+                    .snapshots(),
+            builder: (context, snapshot) {
+              final unreadCount = snapshot.data?.docs.length ?? 0;
+
+              return IconButton(
+                tooltip: unreadCount > 0
+                    ? '$unreadCount unread notifications'
+                    : 'Notifications',
+                onPressed: openNotifications,
+                icon: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(
+                      Icons.notifications_none,
+                      color: Colors.white,
+                      size: 25,
+                    ),
+                    if (unreadCount > 0)
+                      Positioned(
+                        right: -7,
+                        top: -6,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          constraints: const BoxConstraints(
+                            minWidth: 17,
+                            minHeight: 17,
+                          ),
+                          decoration: const BoxDecoration(
+                            color: red,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            unreadCount > 99 ? '99+' : '$unreadCount',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
           const SizedBox(width: 5),
         ],
@@ -189,9 +250,9 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-
   static const red = Color(0xFFE50914);
   static const card = Color(0xFF191919);
+
   Timer? _refreshTimer;
 
   @override
@@ -227,7 +288,9 @@ class _DashboardPageState extends State<DashboardPage> {
     final status = _text(data['matchStatus'], 'UPCOMING').toUpperCase();
     if (status != 'UPCOMING') return false;
     final matchTime = _dateValue(data['matchTime']);
-    if (matchTime != null && !DateTime.now().isBefore(matchTime)) return false;
+    if (matchTime != null && !DateTime.now().isBefore(matchTime)) {
+      return false;
+    }
     return true;
   }
 
@@ -270,12 +333,15 @@ class _DashboardPageState extends State<DashboardPage> {
         }
 
         final documents = snapshot.data?.docs ?? [];
+
         final upcomingDocuments = documents.where((document) {
           return _isUpcoming(document.data());
         }).toList();
+
         final customTournaments = upcomingDocuments.where((document) {
           return _text(document.data()['type'], '').toLowerCase() == 'custom';
         }).toList();
+
         final tdmTournaments = upcomingDocuments.where((document) {
           return _text(document.data()['type'], '').toLowerCase() == 'tdm';
         }).toList();
@@ -293,11 +359,14 @@ class _DashboardPageState extends State<DashboardPage> {
                 icon: Icons.sports_esports,
                 title: 'CUSTOM TOURNAMENTS',
                 subtitle: 'Classic matches • Solo / Duo / Squad',
-                onViewAll: () => openTournamentCategory(context, 'CUSTOM'),
+                onViewAll: () =>
+                    openTournamentCategory(context, 'CUSTOM'),
               ),
               const SizedBox(height: 12),
               if (customTournaments.isEmpty)
-                _emptyTournamentMessage('No Custom tournaments available right now.')
+                _emptyTournamentMessage(
+                  'No Custom tournaments available right now.',
+                )
               else
                 ...customTournaments.map((document) {
                   return Padding(
@@ -319,7 +388,9 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
               const SizedBox(height: 12),
               if (tdmTournaments.isEmpty)
-                _emptyTournamentMessage('No TDM tournaments available right now.')
+                _emptyTournamentMessage(
+                  'No TDM tournaments available right now.',
+                )
               else
                 ...tdmTournaments.map((document) {
                   return Padding(
@@ -381,7 +452,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final reward = isTdm
         ? _money(data['mvpReward'])
         : '${_money(data['perKillPrize'])} / Kill';
-    final format = mode.toUpperCase().replaceAll(' VS ', ' VS ');
+    final format = mode.toUpperCase();
     final tag = isTdm ? '$mode TDM' : mode;
 
     final user = FirebaseAuth.instance.currentUser;
@@ -398,7 +469,9 @@ class _DashboardPageState extends State<DashboardPage> {
         tag: tag,
         icon: isTdm
             ? Icons.groups
-            : (mode.toUpperCase() == 'SOLO' ? Icons.person : Icons.groups),
+            : (mode.toUpperCase() == 'SOLO'
+                ? Icons.person
+                : Icons.groups),
         alreadyJoined: alreadyJoined,
         onRegister: () => openTournamentCategory(
           context,
@@ -413,14 +486,14 @@ class _DashboardPageState extends State<DashboardPage> {
     }
 
     final registrationId = '${user.uid}_$tournamentId';
+
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance
           .collection('tournament_registrations')
           .doc(registrationId)
           .snapshots(),
       builder: (context, registrationSnapshot) {
-        final alreadyJoined =
-            registrationSnapshot.data?.exists == true;
+        final alreadyJoined = registrationSnapshot.data?.exists == true;
         return buildCard(alreadyJoined: alreadyJoined);
       },
     );
@@ -433,7 +506,11 @@ class _DashboardPageState extends State<DashboardPage> {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(17),
         gradient: const LinearGradient(
-          colors: [Color(0xFF8F0B16), Color(0xFF41070D), Color(0xFF171717)],
+          colors: [
+            Color(0xFF8F0B16),
+            Color(0xFF41070D),
+            Color(0xFF171717),
+          ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -480,7 +557,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.7,
                   ),
-                  ),
+                ),
                 const SizedBox(height: 15),
                 SizedBox(
                   height: 34,
@@ -505,7 +582,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
               ],
             ),
-            ),
+          ),
           const SizedBox(width: 8),
           Container(
             width: 92,
@@ -522,7 +599,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ],
       ),
-        );
+    );
   }
 
   Widget _quickAccess(BuildContext context) {
@@ -600,7 +677,8 @@ class _DashboardPageState extends State<DashboardPage> {
       ),
     );
   }
-   Widget _sectionHeading({
+
+  Widget _sectionHeading({
     required IconData icon,
     required String title,
     required String subtitle,
@@ -625,7 +703,10 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(height: 3),
               Text(
                 subtitle,
-                style: const TextStyle(color: Colors.white54, fontSize: 9),
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 9,
+                ),
               ),
             ],
           ),
@@ -859,13 +940,21 @@ class _TournamentCard extends StatelessWidget {
         const SizedBox(width: 4),
         Text(
           text,
-          style: const TextStyle(color: Colors.white70, fontSize: 10),
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 10,
+          ),
         ),
       ],
     );
   }
 
-  Widget _value(IconData icon, String value, String label, Color color) {
+  Widget _value(
+    IconData icon,
+    String value,
+    String label,
+    Color color,
+  ) {
     return Row(
       children: [
         Icon(icon, color: color, size: 20),
