@@ -1,17 +1,81 @@
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
+
+StreamSubscription<User?>? _authSubscription;
+StreamSubscription<String>? _tokenSubscription;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Firebase.initializeApp();
 
+  await _initializeNotifications();
+
   runApp(const RkaanEsportsApp());
+}
+
+Future<void> _initializeNotifications() async {
+  try {
+    final messaging = FirebaseMessaging.instance;
+
+    // Request notification permission.
+    await messaging.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    // Save the current user's token when logged in.
+    _authSubscription =
+        FirebaseAuth.instance.authStateChanges().listen((user) async {
+      if (user != null) {
+        await _saveFcmToken(user);
+      }
+    });
+
+    // Save a new token whenever Firebase refreshes it.
+    _tokenSubscription = messaging.onTokenRefresh.listen((token) async {
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user != null) {
+        await _saveFcmToken(user, token);
+      }
+    });
+  } catch (e) {
+    debugPrint('Notification initialization error: $e');
+  }
+}
+
+Future<void> _saveFcmToken(User user, [String? refreshedToken]) async {
+  try {
+    final token =
+        refreshedToken ?? await FirebaseMessaging.instance.getToken();
+
+    if (token == null || token.isEmpty) return;
+
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('fcm_tokens')
+        .doc(token)
+        .set({
+      'token': token,
+      'platform': Platform.isAndroid ? 'android' : 'other',
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  } catch (e) {
+    debugPrint('FCM token save error: $e');
+  }
 }
 
 class RkaanEsportsApp extends StatelessWidget {
