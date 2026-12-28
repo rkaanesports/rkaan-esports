@@ -239,7 +239,7 @@ jobs:
       - name: Generate RKAAN launcher icon
         run: dart run flutter_launcher_icons
 
-      - name: Set Android app display name
+      - name: Set Android app display name and notification permission
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -248,7 +248,20 @@ jobs:
           path = Path("android/app/src/main/AndroidManifest.xml")
           text = path.read_text()
 
-          match = re.search(r'<application\b[^>]*>', text)
+          # Add Android 13+ notification permission once, before <application>.
+          permission = '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+          if permission not in text:
+              application_start = re.search(r'<application\\b', text)
+              if not application_start:
+                  raise SystemExit("Android application tag not found")
+              text = (
+                  text[:application_start.start()]
+                  + permission
+                  + "\\n\\n    "
+                  + text[application_start.start():]
+              )
+
+          match = re.search(r'<application\\b[^>]*>', text)
 
           if not match:
               raise SystemExit("Android application tag not found")
@@ -309,4 +322,4 @@ jobs:
           name: rkaan-esports-signed-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          
+        
