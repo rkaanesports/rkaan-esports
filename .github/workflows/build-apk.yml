@@ -1,3 +1,4 @@
+
 name: Build RKAAN ESPORTS APK
 
 on:
@@ -239,48 +240,63 @@ jobs:
       - name: Generate RKAAN launcher icon
         run: dart run flutter_launcher_icons
 
-      - name: Set Android app display name and notification permission
+      - name: Set app name and notification permission
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import sys
 
           path = Path("android/app/src/main/AndroidManifest.xml")
-          text = path.read_text()
 
-          # Add Android 13+ notification permission once, before <application>.
-          permission = '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
-          if permission not in text:
-              application_start = re.search(r'<application\\b', text)
-              if not application_start:
-                  raise SystemExit("Android application tag not found")
-              text = (
-                  text[:application_start.start()]
-                  + permission
-                  + "\\n\\n    "
-                  + text[application_start.start():]
-              )
+          if not path.exists():
+              print("ERROR: Main AndroidManifest.xml was not found.")
+              sys.exit(1)
 
-          match = re.search(r'<application\\b[^>]*>', text)
+          text = path.read_text(encoding="utf-8")
+
+          match = re.search(r'<application(?=[\s>])', text)
 
           if not match:
-              raise SystemExit("Android application tag not found")
+              print("ERROR: No application tag found.")
+              print("Manifest contents:")
+              print(text)
+              sys.exit(1)
 
-          tag = match.group(0)
+          tag_end = text.find(">", match.start())
 
-          if re.search(r'android:label="[^"]*"', tag):
+          if tag_end == -1:
+              raise SystemExit("ERROR: Application tag is incomplete.")
+
+          tag = text[match.start():tag_end + 1]
+
+          if re.search(r'android:label\s*=', tag):
               tag = re.sub(
-                  r'android:label="[^"]*"',
+                  r'android:label\s*=\s*"[^"]*"',
                   'android:label="Rkaan eSports"',
                   tag
               )
           else:
               tag = tag[:-1] + ' android:label="Rkaan eSports">'
 
-          text = text[:match.start()] + tag + text[match.end():]
-          path.write_text(text)
+          text = text[:match.start()] + tag + text[tag_end + 1:]
 
-          print("App display name set to Rkaan eSports")
+          permission = '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+
+          if "android.permission.POST_NOTIFICATIONS" not in text:
+              application_position = text.find("<application")
+
+              text = (
+                  text[:application_position]
+                  + permission
+                  + "\n"
+                  + text[application_position:]
+              )
+
+          path.write_text(text, encoding="utf-8")
+
+          print("App name configured: Rkaan eSports")
+          print("Notification permission configured.")
           PY
 
       - name: Build signed release APK with retries
@@ -322,4 +338,3 @@ jobs:
           name: rkaan-esports-signed-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-        
