@@ -19,67 +19,25 @@ Future<void> main() async {
 
   await Firebase.initializeApp();
 
-  await _initializeNotifications();
-
   runApp(const RkaanEsportsApp());
 }
 
-Future<void> _initializeNotifications() async {
-  try {
-    final messaging = FirebaseMessaging.instance;
-
-    // Request notification permission.
-    await messaging.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
-
-    // Save the current user's token when logged in.
-    _authSubscription =
-        FirebaseAuth.instance.authStateChanges().listen((user) async {
-      if (user != null) {
-        await _saveFcmToken(user);
-      }
-    });
-
-    // Save a new token whenever Firebase refreshes it.
-    _tokenSubscription = messaging.onTokenRefresh.listen((token) async {
-      final user = FirebaseAuth.instance.currentUser;
-
-      if (user != null) {
-        await _saveFcmToken(user, token);
-      }
-    });
-  } catch (e) {
-    debugPrint('Notification initialization error: $e');
-  }
-}
-
-Future<void> _saveFcmToken(User user, [String? refreshedToken]) async {
-  try {
-    final token =
-        refreshedToken ?? await FirebaseMessaging.instance.getToken();
-
-    if (token == null || token.isEmpty) return;
-
-    await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .collection('fcm_tokens')
-        .doc(token)
-        .set({
-      'token': token,
-      'platform': Platform.isAndroid ? 'android' : 'other',
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-  } catch (e) {
-    debugPrint('FCM token save error: $e');
-  }
-}
-
-class RkaanEsportsApp extends StatelessWidget {
+class RkaanEsportsApp extends StatefulWidget {
   const RkaanEsportsApp({super.key});
+
+  @override
+  State<RkaanEsportsApp> createState() => _RkaanEsportsAppState();
+}
+
+class _RkaanEsportsAppState extends State<RkaanEsportsApp> {
+  @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeNotifications();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +62,127 @@ class RkaanEsportsApp extends StatelessWidget {
       ),
       home: const SplashScreen(),
     );
+  }
+}
+
+Future<void> _initializeNotifications() async {
+  try {
+    debugPrint('FCM: Starting notification initialization.');
+
+    final messaging = FirebaseMessaging.instance;
+
+    // Check the current notification permission.
+    NotificationSettings settings =
+        await messaging.getNotificationSettings();
+
+    debugPrint(
+      'FCM: Current permission status: ${settings.authorizationStatus}',
+    );
+
+    // Request permission when it has not already been granted.
+    if (settings.authorizationStatus != AuthorizationStatus.authorized &&
+        settings.authorizationStatus != AuthorizationStatus.provisional) {
+      debugPrint('FCM: Requesting notification permission.');
+
+      settings = await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+    }
+
+    debugPrint(
+      'FCM: Final permission status: ${settings.authorizationStatus}',
+    );
+
+    if (settings.authorizationStatus == AuthorizationStatus.authorized) {
+      debugPrint('FCM: Notifications are authorized.');
+    } else {
+      debugPrint('FCM: Notifications are not authorized.');
+    }
+
+    // Listen for login and logout changes.
+    _authSubscription?.cancel();
+
+    _authSubscription =
+        FirebaseAuth.instance.authStateChanges().listen(
+      (user) async {
+        if (user != null) {
+          debugPrint('FCM: User logged in: ${user.uid}');
+          await _saveFcmToken(user);
+        } else {
+          debugPrint('FCM: No logged-in user.');
+        }
+      },
+      onError: (error) {
+        debugPrint('FCM authentication listener error: $error');
+      },
+    );
+
+    // Listen for refreshed FCM tokens.
+    _tokenSubscription?.cancel();
+
+    _tokenSubscription =
+        messaging.onTokenRefresh.listen(
+      (token) async {
+        debugPrint('FCM: Device token refreshed.');
+
+        final user = FirebaseAuth.instance.currentUser;
+
+        if (user != null) {
+          await _saveFcmToken(user, token);
+        }
+      },
+      onError: (error) {
+        debugPrint('FCM token refresh error: $error');
+      },
+    );
+
+    debugPrint('FCM: Notification initialization completed.');
+  } catch (e, stackTrace) {
+    debugPrint('FCM INITIALIZATION ERROR: $e');
+    debugPrint('$stackTrace');
+  }
+}
+
+Future<void> _saveFcmToken(
+  User user, [
+  String? refreshedToken,
+]) async {
+  try {
+    debugPrint('FCM: Retrieving device token.');
+
+    final token = refreshedToken ??
+        await FirebaseMessaging.instance.getToken();
+
+    if (token == null || token.isEmpty) {
+      debugPrint('FCM ERROR: Firebase returned an empty token.');
+      return;
+    }
+
+    debugPrint('FCM: Device token received successfully.');
+
+    final tokenDocument = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .collection('fcm_tokens')
+        .doc(token);
+
+    await tokenDocument.set(
+      {
+        'token': token,
+        'platform': Platform.isAndroid ? 'android' : 'other',
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+
+    debugPrint(
+      'FCM SUCCESS: Device token saved for user ${user.uid}.',
+    );
+  } catch (e, stackTrace) {
+    debugPrint('FCM TOKEN SAVE ERROR: $e');
+    debugPrint('$stackTrace');
   }
 }
 
@@ -146,6 +225,8 @@ class _SplashScreenState extends State<SplashScreen> {
         ),
       );
     } catch (e) {
+      debugPrint('Splash navigation error: $e');
+
       if (!mounted) return;
 
       Navigator.pushReplacement(
