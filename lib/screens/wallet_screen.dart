@@ -23,7 +23,7 @@ class _WalletScreenState extends State<WalletScreen> {
   static const double minimumAddMoney = 15;
   static const String supabaseUrl = 'https://gvkjiqowoxiwlfcflgwi.supabase.co';
   static const String supabasePublishableKey = 'sb_publishable_oPUTM8kcPbGlRdDBMAWxIA_8eCgy6AG';
-  static const String supabaseFunctionName = 'payq';
+  static const String supabaseFunctionName = 'super-function';
 
   String money(num value) => '₹${value.toStringAsFixed(2)}';
 
